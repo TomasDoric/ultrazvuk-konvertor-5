@@ -3,7 +3,6 @@ import threading
 import time
 
 import numpy as np
-from scipy.signal import butter, lfilter, lfilter_zi, resample_poly
 
 from kivy.app import App
 from kivy.clock import Clock
@@ -14,10 +13,33 @@ from kivy.uix.slider import Slider
 from kivy.uix.togglebutton import ToggleButton
 
 
+def _design_butter4_lowpass(cutoff_hz, sr):
+    """
+    Čistý výpočet koeficientov 4-stupňového Butterworth low-pass filtra
+    (náhrada za scipy.signal.butter + bilinear transform bez závislosti na scipy).
+    Rozdelený do 2 kaskádovaných biquad (SOS) sekcií pre numerickú stabilitu.
+    """
+    fc = min(max(cutoff_hz, 10.0), 0.45 * sr)
+    k = math.tan(math.pi * fc / sr)
+    k2 = k * k
+    sections = []
+    # 2 sekcie 2. rádu pre 4. rád Butterworth filtra
+    for q in (0.541196100146197, 1.3065629648763766):
+        norm = 1.0 / (1.0 + k / q + k2)
+        b0 = k2 * norm
+        b1 = 2.0 * b0
+        b2 = b0
+        a1 = 2.0 * (k2 - 1.0) * norm
+        a2 = (1.0 - k / q + k2) * norm
+        sections.append((b0, b1, b2, a1, a2))
+    return sections
+
+
 class RealtimeHeterodyneProcessor:
     """
     Priebežne prevádza bloky ultrazvuku do počuteľného pásma
-    s udržiavaním fázy nosnej vlny a stavu filtra (bez praskania).
+    s udržiavaním fázy nosnej vlny a stavu filtra (bez praskania),
+    implementované čisto v numpy bez scipy.
     """
     def __init__(self, input_sr, output_sr=48000, carrier_hz=40000.0, cutoff_hz=10000.0):
         self.input_sr = int(input_sr)
@@ -25,10 +47,10 @@ class RealtimeHeterodyneProcessor:
         self.carrier_hz = float(carrier_hz)
         self.phase = 0.0
 
-        nyq = 0.5 * self.input_sr
-        normal_cutoff = min(cutoff_hz / nyq, 0.99)
-        self.b, self.a = butter(4, normal_cutoff, btype="low", analog=False)
-        self.zi = lfilter_zi(self.b, self.a) * 0.0
+        self.sos = _design_butter4_lowpass(cutoff_hz, self.input_sr)
+        # Stavové premenné pre 2 biquad sekcie (Direct Form II Transposed)
+        self.z1 = [0.0, 0.0]
+        self.z2 = [0.0, 0.0]
 
         gcd = math.gcd(self.input_sr, self.output_sr)
         self.up = self.output_sr // gcd
@@ -36,6 +58,23 @@ class RealtimeHeterodyneProcessor:
 
     def set_carrier(self, carrier_hz):
         self.carrier_hz = float(carrier_hz)
+
+    def _apply_sos_filter(self, data):
+        out = data.copy()
+        for i, (b0, b1, b2, a1, a2) in enumerate(self.sos):
+            z1 = self.z1[i]
+            z2 = self.z2[i]
+            y = np.empty_like(out)
+            for idx in range(len(out)):
+                x = float(out[idx])
+                val = b0 * x + z1
+                z1 = b1 * x - a1 * val + z2
+                z2 = b2 * x - a2 * val
+                y[idx] = val
+            self.z1[i] = z1
+            self.z2[i] = z2
+            out = y
+        return out
 
     def process_block(self, block_float32):
         n = len(block_float32)
@@ -50,12 +89,15 @@ class RealtimeHeterodyneProcessor:
         carrier = np.cos(phases).astype(np.float32)
         mixed = block_float32 * carrier
 
-        # Stavový low-pass filter (nadväzuje na predchádzajúci blok)
-        filtered, self.zi = lfilter(self.b, self.a, mixed, zi=self.zi)
+        # Stavový 4-rádový low-pass filter (nadväzuje na predchádzajúci blok)
+        filtered = self._apply_sos_filter(mixed)
 
-        # Prevzorkovanie na 48 kHz pre Bluetooth slúchadlá
+        # Prevzorkovanie na 48 kHz pre slúchadlá / reproduktor
         if self.input_sr != self.output_sr:
-            out = resample_poly(filtered, self.up, self.down)
+            out_len = int(round(n * self.output_sr / self.input_sr))
+            x_old = np.linspace(0.0, 1.0, n, endpoint=False)
+            x_new = np.linspace(0.0, 1.0, out_len, endpoint=False)
+            out = np.interp(x_new, x_old, filtered).astype(np.float32)
         else:
             out = filtered
 
@@ -141,7 +183,6 @@ class UltrasoundRealtimeApp(App):
         return root
 
     def on_start(self):
-        # Automatické vyžiadanie povolení a spustenie po štarte aplikácie
         if platform == "android":
             from android.permissions import request_permissions, Permission, check_permission
             perms = [Permission.RECORD_AUDIO, Permission.MODIFY_AUDIO_SETTINGS]
@@ -150,7 +191,6 @@ class UltrasoundRealtimeApp(App):
             else:
                 request_permissions(perms, self._on_permissions_result)
         else:
-            # Na PC sa spustí automaticky hneď po otvorení okna
             self.start_stream()
 
     def on_stop(self):
