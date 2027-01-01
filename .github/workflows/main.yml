@@ -25,7 +25,7 @@ jobs:
             git zip unzip openjdk-17-jdk python3-pip autoconf libtool \
             pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev \
             libtinfo5 cmake libffi-dev libssl-dev libltdl-dev automake \
-            ccache
+            ccache wget
 
       - name: Cache Buildozer
         uses: actions/cache@v4
@@ -42,18 +42,25 @@ jobs:
           python -m pip install --upgrade pip
           pip install --upgrade buildozer "cython<3.0"
 
-      - name: Ensure Android Build-Tools (aidl)
+      - name: Install Android SDK and Build-Tools (aidl)
         run: |
           SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
-          if [ -d "$SDK_DIR/cmdline-tools" ]; then
-            yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses || true
-            "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "build-tools;33.0.2" "platforms;android-33"
+          mkdir -p "$SDK_DIR/cmdline-tools"
+          if [ ! -f "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+            wget -q https://dl.google.com/android/repository/commandlinetools-linux-9477386_latest.zip -O /tmp/cmdline-tools.zip
+            unzip -q /tmp/cmdline-tools.zip -d "$SDK_DIR/cmdline-tools"
+            mv "$SDK_DIR/cmdline-tools/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
+            rm /tmp/cmdline-tools.zip
           fi
+          yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" --licenses || true
+          "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" "build-tools;33.0.2" "platforms;android-33" "platform-tools"
+          echo "$SDK_DIR/build-tools/33.0.2" >> $GITHUB_PATH
 
       - name: Build debug APK
         run: |
-          BUILD_TOOLS_DIR=$(find "$HOME/.buildozer/android/platform/android-sdk/build-tools" -maxdepth 1 -type d | sort -V | tail -n 1)
-          echo "$BUILD_TOOLS_DIR" >> $GITHUB_PATH
+          export ANDROID_SDK_ROOT="$HOME/.buildozer/android/platform/android-sdk"
+          export PATH="$ANDROID_SDK_ROOT/build-tools/33.0.2:$PATH"
+          which aidl
           yes | buildozer -v android debug || buildozer -v android debug
 
       - name: Upload APK artifact
