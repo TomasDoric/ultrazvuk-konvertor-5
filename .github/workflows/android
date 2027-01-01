@@ -45,7 +45,7 @@ jobs:
           echo "android.api = 33" >> buildozer.spec
           echo "android.ndk = 25b" >> buildozer.spec
           echo "android.build_tools = 33.0.2" >> buildozer.spec
-echo "android.permissions = RECORD_AUDIO,MODIFY_AUDIO_SETTINGS" >> buildozer.spec
+          echo "android.permissions = RECORD_AUDIO,MODIFY_AUDIO_SETTINGS" >> buildozer.spec
       - name: Install Android SDK and Build-Tools (aidl)
         run: |
           SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
