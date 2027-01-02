@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Android APK (SDK Fixed)
 
 on:
   push:
@@ -32,30 +32,41 @@ jobs:
           python -m pip install --upgrade pip
           pip install --upgrade buildozer "cython<3.0"
 
-      - name: Install sdkmanager and Android SDK
+      - name: Ensure sdkmanager path and install if missing
         run: |
           SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
+          SDKMANAGER_PATH="$SDK_DIR/tools/bin/sdkmanager"
+
+          # Vytvorenie základnej štruktúry priečinkov
           mkdir -p "$SDK_DIR/cmdline-tools"
 
-          # 1. Stiahnutie a rozbalenie commandlinetools (obsahuje sdkmanager)
-          wget -q https://dl.google.com/android/repository/commandlinetools-linux-9477386_latest.zip -O /tmp/cmdline-tools.zip
-          rm -rf "$SDK_DIR/cmdline-tools/latest" "$SDK_DIR/tools"
-          unzip -q /tmp/cmdline-tools.zip -d "$SDK_DIR/cmdline-tools"
-          mv "$SDK_DIR/cmdline-tools/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
-          rm -f /tmp/cmdline-tools.zip
+          # Ak sdkmanager neexistuje na požadovanej ceste, stiahne sa a nainštaluje
+          if [ ! -f "$SDKMANAGER_PATH" ]; then
+            echo "sdkmanager nebol nájdený na $SDKMANAGER_PATH, sťahujem a inštalujem..."
+            wget -q https://dl.google.com/android/repository/commandlinetools-linux-9477386_latest.zip -O /tmp/cmdline-tools.zip
+            rm -rf "$SDK_DIR/cmdline-tools/latest" "$SDK_DIR/tools"
+            unzip -q /tmp/cmdline-tools.zip -d "$SDK_DIR/cmdline-tools"
+            mv "$SDK_DIR/cmdline-tools/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
+            rm -f /tmp/cmdline-tools.zip
 
-          # 2. Vytvorenie odkazu, aby existovala presná cesta tools/bin/sdkmanager
-          ln -s "$SDK_DIR/cmdline-tools/latest" "$SDK_DIR/tools"
+            # Vytvorenie prepojenia, aby existovala presná cesta tools/bin/sdkmanager
+            ln -s "$SDK_DIR/cmdline-tools/latest" "$SDK_DIR/tools"
+          else
+            echo "sdkmanager už existuje na $SDKMANAGER_PATH"
+          fi
 
-          # 3. Prijatie licencií a inštalácia potrebných balíkov SDK + aidl
-          yes | "$SDK_DIR/tools/bin/sdkmanager" --sdk_root="$SDK_DIR" --licenses || true
-          "$SDK_DIR/tools/bin/sdkmanager" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
+          # Pridanie práv na spúšťanie pre istotu
+          chmod +x "$SDKMANAGER_PATH"
 
-          # 4. Overenie, že sdkmanager aj aidl skutočne existujú
-          ls -la "$SDK_DIR/tools/bin/sdkmanager"
-          ls -la "$SDK_DIR/build-tools/33.0.2/aidl"
+          # Prijatie licencií a doinštalovanie potrebných balíkov SDK + aidl
+          yes | "$SDKMANAGER_PATH" --sdk_root="$SDK_DIR" --licenses || true
+          "$SDKMANAGER_PATH" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
+
+          # Pridanie ciest do prostredia a kontrolný výpis
           echo "$SDK_DIR/tools/bin" >> $GITHUB_PATH
           echo "$SDK_DIR/build-tools/33.0.2" >> $GITHUB_PATH
+          ls -la "$SDKMANAGER_PATH"
+          ls -la "$SDK_DIR/build-tools/33.0.2/aidl"
 
       - name: Generate buildozer.spec
         run: |
