@@ -1,4 +1,4 @@
-name: Build Android APK (SDK Fixed)
+name: Build Android APK (Local Windows/WSL SDK)
 
 on:
   push:
@@ -7,66 +7,35 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    runs-on: self-hosted
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.10
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.10'
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            git zip unzip openjdk-17-jdk python3-pip autoconf libtool \
-            pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev \
-            libtinfo5 cmake libffi-dev libssl-dev libltdl-dev automake \
-            ccache wget
-
-      - name: Install Buildozer and Cython
-        run: |
-          python -m pip install --upgrade pip
-          pip install --upgrade buildozer "cython<3.0"
-
-      - name: Ensure sdkmanager path and install if missing
+      - name: Prepojiť lokálny sdkmanager z pracovnej plochy
         run: |
           SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
-          SDKMANAGER_PATH="$SDK_DIR/tools/bin/sdkmanager"
+          LOCAL_CMDLINE="/mnt/c/Users/Tomáš/Desktop/ultrasound_android/sdkmanager extrahovane subory/cmdline-tools"
 
-          # Vytvorenie základnej štruktúry priečinkov
           mkdir -p "$SDK_DIR/cmdline-tools"
+          rm -rf "$SDK_DIR/cmdline-tools/latest" "$SDK_DIR/tools"
 
-          # Ak sdkmanager neexistuje na požadovanej ceste, stiahne sa a nainštaluje
-          if [ ! -f "$SDKMANAGER_PATH" ]; then
-            echo "sdkmanager nebol nájdený na $SDKMANAGER_PATH, sťahujem a inštalujem..."
-            wget -q https://dl.google.com/android/repository/commandlinetools-linux-9477386_latest.zip -O /tmp/cmdline-tools.zip
-            rm -rf "$SDK_DIR/cmdline-tools/latest" "$SDK_DIR/tools"
-            unzip -q /tmp/cmdline-tools.zip -d "$SDK_DIR/cmdline-tools"
-            mv "$SDK_DIR/cmdline-tools/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
-            rm -f /tmp/cmdline-tools.zip
+          # Prepojenie tvojho priečinka na obe miesta, ktoré Buildozer hľadá
+          ln -s "$LOCAL_CMDLINE" "$SDK_DIR/cmdline-tools/latest"
+          ln -s "$LOCAL_CMDLINE" "$SDK_DIR/tools"
 
-            # Vytvorenie prepojenia, aby existovala presná cesta tools/bin/sdkmanager
-            ln -s "$SDK_DIR/cmdline-tools/latest" "$SDK_DIR/tools"
-          else
-            echo "sdkmanager už existuje na $SDKMANAGER_PATH"
-          fi
+          # Nastavenie práv na spúšťanie pre sdkmanager
+          chmod +x "$SDK_DIR/tools/bin/sdkmanager" || true
 
-          # Pridanie práv na spúšťanie pre istotu
-          chmod +x "$SDKMANAGER_PATH"
+          # Prijatie licencií a doinštalovanie build-tools (aidl) a Android 33
+          yes | "$SDK_DIR/tools/bin/sdkmanager" --sdk_root="$SDK_DIR" --licenses || true
+          "$SDK_DIR/tools/bin/sdkmanager" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
 
-          # Prijatie licencií a doinštalovanie potrebných balíkov SDK + aidl
-          yes | "$SDKMANAGER_PATH" --sdk_root="$SDK_DIR" --licenses || true
-          "$SDKMANAGER_PATH" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
-
-          # Pridanie ciest do prostredia a kontrolný výpis
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> $GITHUB_ENV
+          echo "ANDROID_HOME=$SDK_DIR" >> $GITHUB_ENV
           echo "$SDK_DIR/tools/bin" >> $GITHUB_PATH
           echo "$SDK_DIR/build-tools/33.0.2" >> $GITHUB_PATH
-          ls -la "$SDKMANAGER_PATH"
-          ls -la "$SDK_DIR/build-tools/33.0.2/aidl"
 
       - name: Generate buildozer.spec
         run: |
@@ -98,9 +67,6 @@ jobs:
 
       - name: Build debug APK
         run: |
-          export ANDROID_SDK_ROOT="$HOME/.buildozer/android/platform/android-sdk"
-          export ANDROID_HOME="$ANDROID_SDK_ROOT"
-          export PATH="$ANDROID_SDK_ROOT/tools/bin:$ANDROID_SDK_ROOT/build-tools/33.0.2:$PATH"
           which sdkmanager
           which aidl
           buildozer -v android debug
