@@ -1,4 +1,4 @@
-name: Build Android APK (Local Windows/WSL SDK)
+name: Build Android APK
 
 on:
   push:
@@ -7,35 +7,11 @@ on:
 
 jobs:
   build:
-    runs-on: self-hosted
+    runs-on: ubuntu-22.04
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Prepojiť lokálny sdkmanager z pracovnej plochy
-        run: |
-          SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
-          LOCAL_CMDLINE="/mnt/c/Users/Tomáš/Desktop/ultrasound_android/sdkmanager extrahovane subory/cmdline-tools"
-
-          mkdir -p "$SDK_DIR/cmdline-tools"
-          rm -rf "$SDK_DIR/cmdline-tools/latest" "$SDK_DIR/tools"
-
-          # Prepojenie tvojho priečinka na obe miesta, ktoré Buildozer hľadá
-          ln -s "$LOCAL_CMDLINE" "$SDK_DIR/cmdline-tools/latest"
-          ln -s "$LOCAL_CMDLINE" "$SDK_DIR/tools"
-
-          # Nastavenie práv na spúšťanie pre sdkmanager
-          chmod +x "$SDK_DIR/tools/bin/sdkmanager" || true
-
-          # Prijatie licencií a doinštalovanie build-tools (aidl) a Android 33
-          yes | "$SDK_DIR/tools/bin/sdkmanager" --sdk_root="$SDK_DIR" --licenses || true
-          "$SDK_DIR/tools/bin/sdkmanager" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
-
-          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> $GITHUB_ENV
-          echo "ANDROID_HOME=$SDK_DIR" >> $GITHUB_ENV
-          echo "$SDK_DIR/tools/bin" >> $GITHUB_PATH
-          echo "$SDK_DIR/build-tools/33.0.2" >> $GITHUB_PATH
 
       - name: Generate buildozer.spec
         run: |
@@ -55,9 +31,7 @@ jobs:
           android.api = 33
           android.minapi = 21
           android.ndk = 25b
-          android.build_tools = 33.0.2
           android.archs = arm64-v8a
-          android.skip_update = True
           android.accept_sdk_license = True
 
           [buildozer]
@@ -65,15 +39,15 @@ jobs:
           warn_on_root = 1
           EOF
 
-      - name: Build debug APK
-        run: |
-          which sdkmanager
-          which aidl
-          buildozer -v android debug
+      - name: Build with Buildozer
+        id: buildozer
+        uses: ArtemSBulgakov/buildozer-action@v1
+        with:
+          command: buildozer android debug
+          buildozer_version: stable
 
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: ultrazvuk-apk
-          path: bin/*.apk
-          if-no-files-found: error
+          path: ${{ steps.buildozer.outputs.filename }}
