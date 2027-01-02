@@ -1,4 +1,4 @@
-name: Build Android APK (Action)
+name: Build Android APK
 
 on:
   push:
@@ -12,6 +12,50 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            git zip unzip openjdk-17-jdk python3-pip autoconf libtool \
+            pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev \
+            libtinfo5 cmake libffi-dev libssl-dev libltdl-dev automake \
+            ccache wget
+
+      - name: Install Buildozer and Cython
+        run: |
+          python -m pip install --upgrade pip
+          pip install --upgrade buildozer "cython<3.0"
+
+      - name: Install sdkmanager and Android SDK
+        run: |
+          SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
+          mkdir -p "$SDK_DIR/cmdline-tools"
+
+          # 1. Stiahnutie a rozbalenie commandlinetools (obsahuje sdkmanager)
+          wget -q https://dl.google.com/android/repository/commandlinetools-linux-9477386_latest.zip -O /tmp/cmdline-tools.zip
+          rm -rf "$SDK_DIR/cmdline-tools/latest" "$SDK_DIR/tools"
+          unzip -q /tmp/cmdline-tools.zip -d "$SDK_DIR/cmdline-tools"
+          mv "$SDK_DIR/cmdline-tools/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
+          rm -f /tmp/cmdline-tools.zip
+
+          # 2. Vytvorenie odkazu, aby existovala presná cesta tools/bin/sdkmanager
+          ln -s "$SDK_DIR/cmdline-tools/latest" "$SDK_DIR/tools"
+
+          # 3. Prijatie licencií a inštalácia potrebných balíkov SDK + aidl
+          yes | "$SDK_DIR/tools/bin/sdkmanager" --sdk_root="$SDK_DIR" --licenses || true
+          "$SDK_DIR/tools/bin/sdkmanager" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
+
+          # 4. Overenie, že sdkmanager aj aidl skutočne existujú
+          ls -la "$SDK_DIR/tools/bin/sdkmanager"
+          ls -la "$SDK_DIR/build-tools/33.0.2/aidl"
+          echo "$SDK_DIR/tools/bin" >> $GITHUB_PATH
+          echo "$SDK_DIR/build-tools/33.0.2" >> $GITHUB_PATH
 
       - name: Generate buildozer.spec
         run: |
@@ -31,7 +75,9 @@ jobs:
           android.api = 33
           android.minapi = 21
           android.ndk = 25b
+          android.build_tools = 33.0.2
           android.archs = arm64-v8a
+          android.skip_update = True
           android.accept_sdk_license = True
 
           [buildozer]
@@ -39,15 +85,18 @@ jobs:
           warn_on_root = 1
           EOF
 
-      - name: Build with Buildozer
-        id: buildozer
-        uses: ArtemSBulgakov/buildozer-action@v1
-        with:
-          command: buildozer android debug
-          buildozer_version: stable
+      - name: Build debug APK
+        run: |
+          export ANDROID_SDK_ROOT="$HOME/.buildozer/android/platform/android-sdk"
+          export ANDROID_HOME="$ANDROID_SDK_ROOT"
+          export PATH="$ANDROID_SDK_ROOT/tools/bin:$ANDROID_SDK_ROOT/build-tools/33.0.2:$PATH"
+          which sdkmanager
+          which aidl
+          buildozer -v android debug
 
-      - name: Upload APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: ultrazvuk-apk
-          path: ${{ steps.buildozer.outputs.filename }}
+          path: bin/*.apk
+          if-no-files-found: error
