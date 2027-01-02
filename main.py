@@ -15,15 +15,13 @@ from kivy.uix.togglebutton import ToggleButton
 
 def _design_butter4_lowpass(cutoff_hz, sr):
     """
-    Čistý výpočet koeficientov 4-stupňového Butterworth low-pass filtra
-    (náhrada za scipy.signal.butter + bilinear transform bez závislosti na scipy).
-    Rozdelený do 2 kaskádovaných biquad (SOS) sekcií pre numerickú stabilitu.
+    Výpočet koeficientov 4-stupňového Butterworth low-pass filtra
+    bez závislosti na scipy (2 kaskádované biquad SOS sekcie).
     """
     fc = min(max(cutoff_hz, 10.0), 0.45 * sr)
     k = math.tan(math.pi * fc / sr)
     k2 = k * k
     sections = []
-    # 2 sekcie 2. rádu pre 4. rád Butterworth filtra
     for q in (0.541196100146197, 1.3065629648763766):
         norm = 1.0 / (1.0 + k / q + k2)
         b0 = k2 * norm
@@ -48,32 +46,27 @@ class RealtimeHeterodyneProcessor:
         self.phase = 0.0
 
         self.sos = _design_butter4_lowpass(cutoff_hz, self.input_sr)
-        # Stavové premenné pre 2 biquad sekcie (Direct Form II Transposed)
         self.z1 = [0.0, 0.0]
         self.z2 = [0.0, 0.0]
-
-        gcd = math.gcd(self.input_sr, self.output_sr)
-        self.up = self.output_sr // gcd
-        self.down = self.input_sr // gcd
 
     def set_carrier(self, carrier_hz):
         self.carrier_hz = float(carrier_hz)
 
     def _apply_sos_filter(self, data):
-        out = data.copy()
+        out = data.astype(np.float32, copy=True)
         for i, (b0, b1, b2, a1, a2) in enumerate(self.sos):
             z1 = self.z1[i]
             z2 = self.z2[i]
-            y = np.empty_like(out)
-            for idx in range(len(out)):
-                x = float(out[idx])
+            # Lokálny zoznam je v čistom Pythone výrazne rýchlejší než priamy zápis do numpy poľa
+            y = [0.0] * len(out)
+            for idx, x in enumerate(out.tolist()):
                 val = b0 * x + z1
                 z1 = b1 * x - a1 * val + z2
                 z2 = b2 * x - a2 * val
                 y[idx] = val
             self.z1[i] = z1
             self.z2[i] = z2
-            out = y
+            out = np.asarray(y, dtype=np.float32)
         return out
 
     def process_block(self, block_float32):
@@ -89,12 +82,12 @@ class RealtimeHeterodyneProcessor:
         carrier = np.cos(phases).astype(np.float32)
         mixed = block_float32 * carrier
 
-        # Stavový 4-rádový low-pass filter (nadväzuje na predchádzajúci blok)
+        # Stavový 4-rádový low-pass filter
         filtered = self._apply_sos_filter(mixed)
 
         # Prevzorkovanie na 48 kHz pre slúchadlá / reproduktor
         if self.input_sr != self.output_sr:
-            out_len = int(round(n * self.output_sr / self.input_sr))
+            out_len = max(1, int(round(n * self.output_sr / self.input_sr)))
             x_old = np.linspace(0.0, 1.0, n, endpoint=False)
             x_new = np.linspace(0.0, 1.0, out_len, endpoint=False)
             out = np.interp(x_new, x_old, filtered).astype(np.float32)
@@ -130,7 +123,6 @@ class UltrasoundRealtimeApp(App):
         )
         root.add_widget(self.status_lbl)
 
-        # Zapnutie / Vypnutie živého režimu
         self.btn_toggle = ToggleButton(
             text="LIVE: ZAPNUTÉ (Klikni pre pauzu)",
             state="down",
@@ -141,7 +133,6 @@ class UltrasoundRealtimeApp(App):
         self.btn_toggle.bind(on_press=self.toggle_live)
         root.add_widget(self.btn_toggle)
 
-        # Výber vzorkovacej frekvencie
         sr_lbl = Label(text="Vzorkovacia frekvencia vstupu:", size_hint_y=None, height=28)
         root.add_widget(sr_lbl)
 
@@ -157,7 +148,6 @@ class UltrasoundRealtimeApp(App):
         sr_row.add_widget(self.btn_192k)
         root.add_widget(sr_row)
 
-        # Posuvník nosnej frekvencie
         self.carrier_lbl = Label(
             text="Nosná frekvencia: 40.0 kHz",
             size_hint_y=None,
@@ -278,16 +268,33 @@ class UltrasoundRealtimeApp(App):
             self.is_running = False
             return
 
-        # Pokus o UNPROCESSED vstup (bez hlasových filtrov), inak fallback na MIC
-        recorder = AudioRecord(
-            MediaRecorderAudioSource.UNPROCESSED,
-            self.input_sr, in_channel, encoding, in_min_buf * 2
-        )
-        if recorder.getState() != AudioRecord.STATE_INITIALIZED:
+        # Bezpečný pokus o UNPROCESSED vstup s fallbackom na MIC
+        recorder = None
+        try:
+            recorder = AudioRecord(
+                MediaRecorderAudioSource.UNPROCESSED,
+                self.input_sr, in_channel, encoding, in_min_buf * 2
+            )
+        except Exception:
+            recorder = None
+
+        if recorder is None or recorder.getState() != AudioRecord.STATE_INITIALIZED:
+            if recorder is not None:
+                try:
+                    recorder.release()
+                except Exception:
+                    pass
             recorder = AudioRecord(
                 MediaRecorderAudioSource.MIC,
                 self.input_sr, in_channel, encoding, in_min_buf * 2
             )
+
+        if recorder.getState() != AudioRecord.STATE_INITIALIZED:
+            Clock.schedule_once(
+                lambda *_: self._set_status("Nepodarilo sa inicializovať mikrofón.")
+            )
+            self.is_running = False
+            return
 
         player = AudioTrack(
             AudioManager.STREAM_MUSIC,
