@@ -45,7 +45,8 @@ jobs:
           echo "android.api = 33" >> buildozer.spec
           echo "android.ndk = 25b" >> buildozer.spec
           echo "android.build_tools = 33.0.2" >> buildozer.spec
-          echo "android.permissions = RECORD_AUDIO,MODIFY_AUDIO_SETTINGS" >> buildozer.spec 
+          echo "android.permissions = RECORD_AUDIO,MODIFY_AUDIO_SETTINGS" >> buildozer.spec
+
       - name: Install Android SDK and Build-Tools (aidl)
         run: |
           SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
@@ -56,6 +57,7 @@ jobs:
             mv "$SDK_DIR/cmdline-tools/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
             rm /tmp/cmdline-tools.zip
           fi
+          ln -sfn "$SDK_DIR/cmdline-tools/latest" "$SDK_DIR/tools"
           yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" --licenses || true
           "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" "build-tools;33.0.2" "platforms;android-33" "platform-tools"
           echo "$SDK_DIR/build-tools/33.0.2" >> $GITHUB_PATH
@@ -63,7 +65,8 @@ jobs:
       - name: Build debug APK
         run: |
           export ANDROID_SDK_ROOT="$HOME/.buildozer/android/platform/android-sdk"
-          export PATH="$ANDROID_SDK_ROOT/build-tools/33.0.2:$PATH"
+          export PATH="$ANDROID_SDK_ROOT/build-tools/33.0.2:$ANDROID_SDK_ROOT/tools/bin:$PATH"
+          which sdkmanager
           which aidl
           yes | buildozer -v android debug || buildozer -v android debug
 
