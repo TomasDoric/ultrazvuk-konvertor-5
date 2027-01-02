@@ -39,13 +39,12 @@ jobs:
           sed -i 's/^title = .*/title = Ultrazvuk/' buildozer.spec
           sed -i 's/^package.name = .*/package.name = ultrazvuk/' buildozer.spec
           sed -i 's/^requirements = .*/requirements = python3,kivy,numpy,pyjnius/' buildozer.spec
-          sed -i 's/^#android.api = .*/android.api = 33/' buildozer.spec
-          sed -i 's/^#android.ndk = .*/android.ndk = 25b/' buildozer.spec
-          sed -i 's/^#android.build_tools = .*/android.build_tools = 33.0.2/' buildozer.spec
           echo "android.api = 33" >> buildozer.spec
           echo "android.ndk = 25b" >> buildozer.spec
           echo "android.build_tools = 33.0.2" >> buildozer.spec
           echo "android.permissions = RECORD_AUDIO,MODIFY_AUDIO_SETTINGS" >> buildozer.spec
+          echo "android.skip_update = True" >> buildozer.spec
+          echo "android.accept_sdk_license = True" >> buildozer.spec
 
       - name: Install Android SDK and Build-Tools (aidl)
         run: |
@@ -57,9 +56,11 @@ jobs:
             mv "$SDK_DIR/cmdline-tools/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
             rm /tmp/cmdline-tools.zip
           fi
-          ln -sfn "$SDK_DIR/cmdline-tools/latest" "$SDK_DIR/tools"
+          rm -rf "$SDK_DIR/tools"
+          ln -s "$SDK_DIR/cmdline-tools/latest" "$SDK_DIR/tools"
           yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" --licenses || true
           "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" "build-tools;33.0.2" "platforms;android-33" "platform-tools"
+          ls -la "$SDK_DIR/tools/bin/sdkmanager"
           echo "$SDK_DIR/build-tools/33.0.2" >> $GITHUB_PATH
 
       - name: Build debug APK
